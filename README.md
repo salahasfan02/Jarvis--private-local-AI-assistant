@@ -380,11 +380,38 @@ Playing from the Apple Music catalogue needs an **Apple Music subscription**, th
 | **[Ollama](https://ollama.com)** | with at least one model (e.g. `qwen2.5:14b`) |
 | **Python** | **3.11+** — macOS's built-in `python3` is 3.9 and will not install the backend. `brew install python@3.12` |
 | **Node.js** | 18+ |
-| **RAM** | 16 GB minimum, 24 GB+ recommended for larger models |
+| **RAM** | 16 GB minimum (with a 7B model), 24 GB+ recommended — see [which model each feature needs](#which-model-each-feature-needs) |
 | **Permissions** | Screen Recording, Camera, Microphone, Accessibility, Calendars, Reminders (prompted on first use) · Local Network for smart lights |
 | **Optional** | Apple Music subscription (play any song) · Tapo / Kasa smart lights · Telegram (phone access) |
 
-> 💡 **Model tip:** `qwen2.5:14b` is the sweet spot for tool-calling on a 16–24 GB Mac. The app is fully model-agnostic — switch models anytime in Settings, and even benchmark them on your hardware.
+> 💡 **Model tip:** `qwen2.5:14b` is the sweet spot for tool-calling on a 24 GB Mac; on 16 GB use `qwen2.5:7b` (see below). The app is model-agnostic — switch models anytime in Settings, and even benchmark them on your hardware.
+
+### Which model each feature needs
+
+| Feature | What it uses | On disk | In memory while it's used |
+|---|---|---|---|
+| Chat, Mac control, web research answers, agents & teams | The **chat model** — `qwen2.5:14b`, or `qwen2.5:7b` on 16 GB | 9.0 GB / 4.7 GB | ~9.5 GB / ~5 GB |
+| Picking the right tools, smarter routing, memory search | `nomic-embed-text` (optional — without it Jarvis falls back to keywords) | 274 MB | ~0.3 GB |
+| Chat titles, summarising long chats (optional) | A small **utility model**, e.g. `llama3.2:3b` — or it just uses the chat model | ~2 GB | ~2.5 GB |
+| Describing the camera or your screen | A **vision model** — `qwen3.5`, or `granite3.2-vision` on 16 GB | 7.6 GB / 2.4 GB | Loaded only when needed, unloaded 2 minutes later |
+| Reading the exact text on screen | Apple Vision OCR | built into macOS | — |
+| Wake word and speech recognition | Whisper `small.en` (offline) | 464 MB | ~0.5 GB |
+| Arabic commands | Whisper `small` (multilingual) + the macOS Arabic voice | 464 MB | ~0.5 GB |
+| Spoken replies | Kokoro voice | 337 MB | ~0.4 GB |
+| Voice lock (experimental) | CAM++ speaker model | 28 MB | tiny |
+| Instant commands, timers, smart lights, Apple Music lookups, weather, Telegram | **No AI model** | — | — |
+
+Memory figures are approximate (the 14B was measured at 9.5 GB loaded on an M4 MacBook Pro); macOS and your other apps need room too.
+
+**What to run on your Mac**
+
+| Mac | Chat model | Everything else |
+|---|---|---|
+| **16 GB** | `qwen2.5:7b` — quicker and lighter, but it handles tools less reliably than the 14B (the eval suite hasn't been run on it yet) | Embeddings, Whisper and Kokoro all fit. For vision use `granite3.2-vision`. `qwen2.5:14b` does load, but with macOS and a browser open the Mac starts swapping and replies slow right down. |
+| **24 GB** | `qwen2.5:14b` — what Jarvis is built and tested on | Everything, including `qwen3.5` vision, which loads on demand next to the chat model and unloads after 2 minutes. |
+| **32 GB+** | `qwen2.5:14b` comfortably, or try something larger | Everything at once, with room for other apps. |
+
+Pick models in **Settings → AI models** (chat, utility and vision), and download voice models in **Settings → Voice**. **Setup check** tells you which ones are missing.
 
 ---
 
