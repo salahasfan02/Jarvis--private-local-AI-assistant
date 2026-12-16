@@ -44,7 +44,7 @@ async def lifespan(app: FastAPI):
     await telegram.stop()
 
 
-app = FastAPI(title="Jarvis", version="0.1.0", lifespan=lifespan)
+app = FastAPI(title="Jarvis", version="2.0.0", lifespan=lifespan)
 
 # Jarvis's own pages: the Vite dev server, and the built UI the backend serves
 # at /app (the desktop app loads that — never file://, whose "null" origin any
