@@ -139,7 +139,9 @@ def describe_trigger(t: dict) -> str:
     if kind == "calendar":
         return f"{t.get('minutes_before', 10)} minutes before each calendar event"
     if kind == "folder":
-        return f"when a new file appears in {t.get('path')}"
+        home = str(Path.home())
+        path = str(t.get("path", ""))
+        return f"when a new file appears in {'~' + path[len(home):] if path.startswith(home) else path}"
     return kind or "?"
 
 

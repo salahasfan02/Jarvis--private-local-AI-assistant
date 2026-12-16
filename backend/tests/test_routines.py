@@ -103,6 +103,9 @@ def test_folder_trigger_ignores_what_was_there_then_reports_new_files(tmp_path):
     (tmp_path / "old.pdf").write_text("x")
     out = routine_tools.create_routine("Sort downloads", folder=str(tmp_path), action="sort it")
     assert f"when a new file appears in {tmp_path}" in out
+    from pathlib import Path
+    assert routines.describe_trigger({"type": "folder", "path": str(Path.home() / "Downloads")}) \
+        == "when a new file appears in ~/Downloads"
     r = routines.get("sort downloads")
     assert routines._check_folder(r) == []                       # first look
     (tmp_path / "new.pdf").write_text("x")

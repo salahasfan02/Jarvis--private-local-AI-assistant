@@ -68,9 +68,13 @@ Every AI assistant wants your data in the cloud. Jarvis doesn't.
 
 </div>
 
-| Routines — things it does on its own | Setup check — every permission, one click to fix |
+| Routines — on a schedule, when mail arrives, or when a file lands in a folder | Hand a routine to an agent or team with **Who does it** |
 |:---:|:---:|
-| ![Routines](docs/screenshots/routines.png) | ![Setup check](docs/screenshots/setup.png) |
+| ![Routines](docs/screenshots/routines.png) | ![Routine done by an agent team](docs/screenshots/routines-agent.png) |
+
+| Setup check — every permission, one click to fix |
+|:---:|
+| ![Setup check](docs/screenshots/setup.png) |
 
 | Long-term Memory | Custom Skills |
 |:---:|:---:|
