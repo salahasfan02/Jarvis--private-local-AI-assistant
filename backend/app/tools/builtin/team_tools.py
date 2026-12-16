@@ -46,7 +46,9 @@ async def _report(channel, conversation_id: str | None, run) -> None:
                 "Agents tab, e.g. an IT team or a startup team, or a single agent like a "
                 "writer): a team's lead works out what's needed, briefs the right agents "
                 "and brings their work together. Use it whenever they say to use, ask or "
-                "tell one of their agents or teams. It runs in the background and reports "
+                "tell one of their agents or teams, now. Anything on a schedule or trigger "
+                "(\"every Monday\", \"each morning\", \"when a file lands\") is NOT this "
+                "tool: use create_routine with agent set. It runs in the background and reports "
                 "back here when done. task = everything the user said about it; team = the "
                 "agent's or team's name (optional when they have one).",
     parameters={

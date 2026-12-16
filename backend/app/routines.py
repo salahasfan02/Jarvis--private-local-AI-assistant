@@ -4,10 +4,12 @@
   "every 30 minutes check …"                               -> interval
   "tell me when an email from my landlord arrives"          -> email trigger
   "remind me 10 minutes before meetings"                    -> calendar trigger
+  "when a file lands in Downloads, sort it"                 -> folder trigger
   "at 3pm tomorrow remind me to …"                          -> once
 
 A routine with an `action` runs it as a normal Jarvis turn (same agents and
-tools) in the "⏰ Routines" conversation, then delivers the result: Telegram,
+tools) in the "⏰ Routines" conversation, or hands it to one of the user's
+agents or teams (`target`, an id from the Agents tab), then delivers the result: Telegram,
 a macOS notification, or spoken/shown by the Jarvis app. Nobody is there to
 approve things, so routines may use read-only and confirm-level tools but
 never ones that always need the user (sending email) or dangerous ones.
@@ -40,9 +42,12 @@ CREATE TABLE IF NOT EXISTS routines (
     enabled INTEGER NOT NULL DEFAULT 1,
     last_fired REAL NOT NULL DEFAULT 0,
     state TEXT NOT NULL DEFAULT '{}',
-    created_at REAL NOT NULL
+    created_at REAL NOT NULL,
+    target TEXT NOT NULL DEFAULT ''
 );
 """
+TEAM_WAIT = 30 * 60       # seconds a team routine waits for another team run to finish
+_PARTIAL = (".crdownload", ".download", ".part", ".tmp")
 _ready = False
 _task: asyncio.Task | None = None
 
@@ -52,6 +57,9 @@ def _ensure() -> None:
     if not _ready:
         with db.connect() as conn:
             conn.executescript(_SCHEMA)
+            cols = {c[1] for c in conn.execute("PRAGMA table_info(routines)")}
+            if "target" not in cols:   # databases from before agents could be scheduled
+                conn.execute("ALTER TABLE routines ADD COLUMN target TEXT NOT NULL DEFAULT ''")
         _ready = True
 
 
@@ -78,14 +86,16 @@ def get(ref: str) -> dict | None:
             or next((r for r in rs if ref and ref in r["name"].lower()), None))
 
 
-def add(name: str, trigger: dict, action: str = "", deliver: str = "auto") -> dict:
+def add(name: str, trigger: dict, action: str = "", deliver: str = "auto",
+        target: str = "") -> dict:
     _ensure()
     r = {"id": uuid.uuid4().hex[:10], "name": name.strip() or "Routine",
          "trigger": json.dumps(trigger), "action": action.strip(), "deliver": deliver,
-         "enabled": 1, "last_fired": 0, "state": "{}", "created_at": time.time()}
+         "enabled": 1, "last_fired": 0, "state": "{}", "created_at": time.time(),
+         "target": target}
     with db.connect() as conn:
-        conn.execute("INSERT INTO routines VALUES (:id, :name, :trigger, :action, :deliver, "
-                     ":enabled, :last_fired, :state, :created_at)", r)
+        conn.execute(f"INSERT INTO routines ({', '.join(r)}) VALUES "
+                     f"({', '.join(':' + k for k in r)})", r)
     audit.log("routine_created", name=name, trigger=trigger)
     return get(r["id"])
 
@@ -128,7 +138,18 @@ def describe_trigger(t: dict) -> str:
         return "when an email arrives " + " ".join(b for b in bits if b)
     if kind == "calendar":
         return f"{t.get('minutes_before', 10)} minutes before each calendar event"
+    if kind == "folder":
+        return f"when a new file appears in {t.get('path')}"
     return kind or "?"
+
+
+def target_name(r: dict) -> str:
+    """The agent or team a routine hands its task to ("" = Jarvis itself)."""
+    if not r.get("target"):
+        return ""
+    from .teams import store
+    found = store.find(r["target"])
+    return found["name"] if isinstance(found, dict) else ""
 
 
 def _due_time(r: dict, now: datetime.datetime) -> bool:
@@ -176,6 +197,25 @@ async def _check_email(r: dict) -> list[str]:
     if first_look:   # don't announce what was already in the inbox
         return []
     return [f"📧 New email from {m['from']}: “{m['subject']}” (id {m['id']})" for m in fresh]
+
+
+def _check_folder(r: dict) -> list[str]:
+    """New files in a watched folder (top level only, finished downloads only)."""
+    folder = Path(r["trigger"].get("path", "")).expanduser()
+    st = r["state"]
+    try:
+        names = {p.name for p in folder.iterdir() if p.is_file()
+                 and not p.name.startswith(".") and not p.name.endswith(_PARTIAL)}
+    except OSError:
+        return []
+    first_look = "seen" not in st
+    fresh = sorted(names - set(st.get("seen", [])))
+    if first_look or fresh:
+        st["seen"] = sorted(names)[-1000:]
+        update(r["id"], state=st)
+    if first_look:   # what's already there isn't news
+        return []
+    return [f"📁 New file: {folder / n}" for n in fresh]
 
 
 async def _check_calendar(r: dict) -> list[str]:
@@ -255,10 +295,40 @@ def _conversation() -> str:
     return conv["id"]
 
 
+async def _run_team(r: dict, task: str) -> str:
+    """Hand the task to an agent or team, wait for it, and keep its answer in
+    the Routines chat. Team members only research and write files in their own
+    workspace, so nothing here needs anyone's approval."""
+    from .teams import engine, store
+    team = store.find(r["target"])
+    if not isinstance(team, dict):
+        return f"⚠️ Routine “{r['name']}”: the agent or team it uses no longer exists."
+    waited = 0
+    while engine.active() is not None and waited < TEAM_WAIT:   # one run at a time
+        await asyncio.sleep(10)
+        waited += 10
+    run = engine.start(team, task)
+    if isinstance(run, str):
+        return f"⚠️ Routine “{r['name']}”: {run}"
+    await asyncio.shield(run.task_handle)
+    if run.status == "done":
+        text = run.final
+        if run.preview:
+            text += f"\n\nLive preview: {engine._origin()}{run.preview}"
+    else:
+        text = f"⚠️ {team['name']} {'was stopped' if run.status == 'stopped' else 'failed'}" \
+               + (f": {run.error}" if run.error else ".")
+    db.add_message(_conversation(), "assistant", f"**{team['name']}** — “{r['name']}”\n\n{text}",
+                   meta={"agent": "team"})
+    return text
+
+
 async def _run_action(r: dict, event: str = "") -> str:
     from .chat import service
     prompt = (f"[Automatic routine “{r['name']}” — {describe_trigger(r['trigger'])}]\n"
               + (f"Trigger: {event}\n" if event else "") + r["action"])
+    if r.get("target"):
+        return await _run_team(r, prompt)
     token = channels.current.set(RoutineSession())
     final = ""
     try:
@@ -302,6 +372,8 @@ async def fire(r: dict, events: list[str] | None = None) -> str:
     """Run one routine now (also used by 'run now')."""
     update(r["id"], last_fired=time.time())
     events = events or [""]
+    if r.get("target") and len(events) > 1:   # one team run for the lot, not one each
+        events = ["\n".join(events)]
     results = []
     for event in events:
         text = await _run_action(r, event) if r["action"] else event
@@ -317,6 +389,30 @@ async def fire(r: dict, events: list[str] | None = None) -> str:
     return body
 
 
+_running: set[asyncio.Task] = set()
+
+
+async def _guarded(r: dict, events: list[str] | None) -> None:
+    try:
+        await fire(r, events)
+    except Exception as e:
+        audit.log("routine_error", name=r["name"], error=str(e)[:300])
+
+
+async def _fire(r: dict, events: list[str] | None = None) -> None:
+    """Fire from the scheduler. A team works for minutes, so it runs alongside
+    instead of holding up every other routine's check."""
+    if not r.get("target"):
+        await fire(r, events)
+        return
+    if any(t.get_name() == r["id"] for t in _running):
+        return                      # still busy with the last one
+    update(r["id"], last_fired=time.time())   # not due again while it waits to start
+    task = asyncio.get_running_loop().create_task(_guarded(r, events), name=r["id"])
+    _running.add(task)
+    task.add_done_callback(_running.discard)
+
+
 async def tick() -> None:
     now = datetime.datetime.now()
     for r in all_routines():
@@ -325,18 +421,21 @@ async def tick() -> None:
         kind = r["trigger"].get("type")
         try:
             if kind == "time" and _due_time(r, now):
-                await fire(r)
+                await _fire(r)
             elif kind == "once" and _due_once(r, now):
-                await fire(r)
+                await _fire(r)
             elif kind == "interval" and time.time() - r["last_fired"] >= \
                     max(5, int(r["trigger"].get("minutes", 60))) * 60:
-                await fire(r)
+                await _fire(r)
             elif kind == "email":
                 if events := await _check_email(r):
-                    await fire(r, events)
+                    await _fire(r, events)
+            elif kind == "folder":
+                if events := _check_folder(r):
+                    await _fire(r, events)
             elif kind == "calendar":
                 if events := await _check_calendar(r):
-                    await fire(r, events)
+                    await _fire(r, events)
         except Exception as e:
             audit.log("routine_error", name=r["name"], error=str(e)[:300])
 

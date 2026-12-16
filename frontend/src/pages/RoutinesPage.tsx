@@ -3,15 +3,19 @@ import { AlarmClock, Pause, Pencil, Play, Plus, Trash2, Zap } from "lucide-react
 import { API } from "../lib/api";
 import { EmptyState, PageHeader, toast } from "../components/ui";
 import { timeAgo } from "../lib/format";
+import { teamsApi } from "../lib/teamsApi";
+import { Team } from "../lib/teams";
 
 interface Routine {
   id: string;
   name: string;
   trigger: { type: string; at?: string; days?: string[]; minutes?: number; from?: string;
-             subject?: string; minutes_before?: number };
+             subject?: string; minutes_before?: number; path?: string };
   summary: string;
   action: string;
   deliver: string;
+  target: string;
+  target_name: string;
   enabled: boolean;
   last_fired: number;
 }
@@ -26,10 +30,11 @@ const DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 interface Form {
   id?: string; name: string; trigger: string; at: string; days: string[];
   every_minutes: string; email_from: string; email_subject: string; minutes_before: string;
-  action: string; deliver: string;
+  folder: string; action: string; deliver: string; target: string;
 }
 const EMPTY: Form = { name: "", trigger: "daily", at: "08:00", days: [], every_minutes: "30",
-  email_from: "", email_subject: "", minutes_before: "10", action: "", deliver: "auto" };
+  email_from: "", email_subject: "", minutes_before: "10", folder: "~/Downloads", action: "",
+  deliver: "auto", target: "" };
 
 function toForm(r: Routine): Form {
   const t = r.trigger;
@@ -41,7 +46,7 @@ function toForm(r: Routine): Form {
   return { id: r.id, name: r.name, trigger: kind, at: (t.at ?? "08:00").replace("T", " "),
     days, every_minutes: String(t.minutes ?? 30), email_from: t.from ?? "",
     email_subject: t.subject ?? "", minutes_before: String(t.minutes_before ?? 10),
-    action: r.action, deliver: r.deliver };
+    folder: t.path ?? "~/Downloads", action: r.action, deliver: r.deliver, target: r.target ?? "" };
 }
 
 /** Things Jarvis does on its own: schedules and triggers. Created by asking
@@ -52,6 +57,8 @@ export function RoutinesPage() {
   const [result, setResult] = useState<{ name: string; text: string } | null>(null);
   const [form, setForm] = useState<Form | null>(null);
   const [formError, setFormError] = useState("");
+  const [teams, setTeams] = useState<Team[]>([]);
+  useEffect(() => { teamsApi.list().then(setTeams).catch(() => setTeams([])); }, []);
 
   const save = async () => {
     if (!form) return;
@@ -98,8 +105,9 @@ export function RoutinesPage() {
         <PageHeader title="Routines"
                     actions={!form && <button className="btn primary" onClick={() => { setForm({ ...EMPTY }); setFormError(""); }}>
                       <Plus /> New routine</button>}>
-          Things Jarvis does on its own. Or just ask — “every weekday at 8 send me my briefing on
-          Telegram”, “tell me when an email from my landlord arrives”.
+          Things Jarvis — or your agents and teams — do on their own. Or just ask — “every weekday
+          at 8 send me my briefing on Telegram”, “every Monday at 9 have the research team sum up
+          AI news”, “when a file lands in Downloads, tell me what it is”.
         </PageHeader>
 
 
@@ -118,6 +126,7 @@ export function RoutinesPage() {
                 <option value="once">once, at a date and time</option>
                 <option value="email">when an email arrives</option>
                 <option value="calendar">before each calendar event</option>
+                <option value="folder">when a new file lands in a folder</option>
               </select>
             </label>
             {["daily", "weekdays", "weekends", "days"].includes(form.trigger) && (
@@ -154,6 +163,16 @@ export function RoutinesPage() {
               <label>Minutes before <input className="search" type="number" min={1} value={form.minutes_before}
                                            onChange={(e) => set({ minutes_before: e.target.value })} /></label>
             )}
+            {form.trigger === "folder" && (
+              <label>Folder <input className="search" value={form.folder} placeholder="~/Downloads"
+                                   onChange={(e) => set({ folder: e.target.value })} /></label>
+            )}
+            <label>Who does it
+              <select value={form.target} onChange={(e) => set({ target: e.target.value })}>
+                <option value="">Jarvis</option>
+                {teams.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+              </select>
+            </label>
             <label>Do <input className="search" value={form.action}
                              placeholder="optional — e.g. give me my daily briefing (empty = just alert me)"
                              onChange={(e) => set({ action: e.target.value })} /></label>
@@ -184,7 +203,7 @@ export function RoutinesPage() {
               <div className="grow">
                 <div className="title">{r.name}{!r.enabled && <span className="badge" style={{ marginLeft: 8 }}>Paused</span>}</div>
                 <div className="meta">
-                  {r.summary}{r.action ? <> → {r.action}</> : null} · {DELIVER[r.deliver] ?? r.deliver}
+                  {r.summary}{r.action ? <> → {r.target_name ? `${r.target_name}: ` : ""}{r.action}</> : null} · {DELIVER[r.deliver] ?? r.deliver}
                 </div>
                 {r.last_fired ? <div className="meta muted">Last ran {timeAgo(r.last_fired)}</div> : null}
               </div>

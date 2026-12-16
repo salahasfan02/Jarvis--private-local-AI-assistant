@@ -672,11 +672,12 @@ async def learned_resolve(cid: str, body: dict):
 @router.get("/routines")
 async def routines_list():
     from .. import routines
-    return [{k: v for k, v in r.items() if k != "state"} for r in routines.all_routines()]
+    return [{**{k: v for k, v in r.items() if k != "state"},
+             "target_name": routines.target_name(r)} for r in routines.all_routines()]
 
 
 _TRIGGER_FIELDS = ("trigger", "at", "days", "every_minutes", "email_from", "email_subject",
-                   "minutes_before")
+                   "minutes_before", "folder")
 
 
 def _trigger_from(body: dict):
@@ -694,9 +695,15 @@ async def routines_create(body: dict):
     spec, error = _trigger_from(body)
     if spec is None:
         return {"error": error}
+    from ..tools.builtin.routine_tools import resolve_target
+    target, error = resolve_target(body.get("target") or "")
+    if error:
+        return {"error": error}
     action = (body.get("action") or "").strip()
+    if target and not action:
+        return {"error": "Say what the agent or team should do each time."}
     name = (body.get("name") or "").strip() or (action[:40] or "Routine").capitalize()
-    return routines.add(name, spec, action, body.get("deliver") or "auto")
+    return routines.add(name, spec, action, body.get("deliver") or "auto", target)
 
 
 @router.put("/routines/{rid}")
@@ -709,6 +716,11 @@ async def routines_update(rid: str, body: dict):
     for k in ("name", "action", "deliver"):
         if k in body:
             fields[k] = (body[k] or "").strip() or ("auto" if k == "deliver" else "")
+    if "target" in body:
+        from ..tools.builtin.routine_tools import resolve_target
+        fields["target"], error = resolve_target(body["target"] or "")
+        if error:
+            return {"error": error}
     if any(k in body for k in _TRIGGER_FIELDS):
         spec, error = _trigger_from(body)
         if spec is None:

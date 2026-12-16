@@ -4,6 +4,22 @@ Newest first. The short hashes in brackets show which commit made each change.
 
 ---
 
+# December 2026 — agents on a schedule
+
+## Routines can use your agents and teams
+
+- A routine can hand its job to any agent or team from the Agents tab: by
+  asking (*"every Monday at 9 have the research team sum up AI news"*) or with
+  **Who does it** on the Routines page. It waits for any team that's already
+  working, keeps the answer in the ⏰ Routines chat and sends it the usual way
+  (phone, notification or spoken). Team routines run alongside, so a long run
+  never holds up the other routines.
+- New trigger: **when a new file lands in a folder** (Downloads, Desktop,
+  Documents or any path). Files already there and unfinished downloads are
+  ignored; several new files at once go to a team as one job.
+
+---
+
 # October 2026 — agents, teams inside teams, Talk to and a glyph field
 
 ## Agents [8d741f0, 58634e6, aac550b, 84e5f5d, a0cf948]

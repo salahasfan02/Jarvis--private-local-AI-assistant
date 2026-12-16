@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import datetime
 import re
+from pathlib import Path
 
 from ... import routines
 from ..base import tool
 
+_FOLDERS = {name: f"~/{name.title()}" for name in ("downloads", "desktop", "documents")}
 _DAY_ALIASES = {"monday": "mon", "tuesday": "tue", "wednesday": "wed", "thursday": "thu",
                 "friday": "fri", "saturday": "sat", "sunday": "sun"}
 
@@ -26,16 +28,20 @@ def _hhmm(text: str) -> str | None:
 
 def build_trigger(trigger: str = "", at: str = "", days: list | None = None,
                   every_minutes: int = 0, email_from: str = "", email_subject: str = "",
-                  minutes_before: int = 0) -> tuple[dict | None, str]:
+                  minutes_before: int = 0, folder: str = "") -> tuple[dict | None, str]:
     """(trigger spec, "") or (None, what's wrong) — shared with the Routines page."""
     if not trigger:   # infer it from what was given
-        trigger = ("email" if email_from or email_subject else
+        trigger = ("folder" if folder else
+                   "email" if email_from or email_subject else
                    "calendar" if minutes_before else
                    "every" if every_minutes else
                    "once" if re.search(r"\d{4}-\d{2}-\d{2}", at or "") else
                    "days" if days else "daily" if at else "")
         if not trigger:
-            return None, "When should it run? (a time, every N minutes, an email, or before meetings)"
+            return None, ("When should it run? (a time, every N minutes, an email, before "
+                          "meetings, or a new file in a folder)")
+    if trigger in ("daily", "weekdays", "weekends") and days:
+        trigger = "days"   # "every friday" sent as weekdays + days=[fri]: the days win
     if trigger in ("daily", "weekdays", "weekends", "days"):
         time = _hhmm(at)
         if not time:
@@ -64,6 +70,11 @@ def build_trigger(trigger: str = "", at: str = "", days: list | None = None,
         if not (email_from or email_subject):
             return None, "Whose emails (or which subject) should I watch for?"
         spec = {"type": "email", "from": email_from.strip(), "subject": email_subject.strip()}
+    elif trigger == "folder":
+        where = Path(_FOLDERS.get(folder.strip().lower(), folder.strip())).expanduser()
+        if not folder.strip() or not where.is_dir():
+            return None, f"I can't find a folder called '{folder}'."
+        spec = {"type": "folder", "path": str(where)}
     elif trigger == "calendar":
         spec = {"type": "calendar", "minutes_before": max(1, min(int(minutes_before or 10), 240))}
     else:
@@ -71,19 +82,33 @@ def build_trigger(trigger: str = "", at: str = "", days: list | None = None,
     return spec, ""
 
 
+def resolve_target(agent: str) -> tuple[str, str]:
+    """(agent or team id, "") or ("", what's wrong); "" or "Jarvis" is Jarvis itself."""
+    if not agent.strip() or agent.strip().lower() == "jarvis":
+        return "", ""
+    from ...teams import store
+    found = store.find(agent)
+    return (found["id"], "") if isinstance(found, dict) else ("", found)
+
+
 @tool(
     name="create_routine",
     description="Set up something Jarvis does automatically, without being asked: on a "
                 "schedule (\"every weekday at 8 send me my briefing\"), every N minutes, "
                 "once at a date/time, when an email arrives from someone or about "
-                "something, or N minutes before each calendar event. `action` is the "
+                "something, N minutes before each calendar event, or when a new file lands "
+                "in a folder (Downloads, Desktop or a path). `action` is the "
                 "instruction to carry out each time (e.g. \"give me my daily briefing\"); "
-                "leave it empty to just pass on the alert. Results go to Telegram, a "
+                "leave it empty to just pass on the alert. `agent` hands the action to one "
+                "of the user's agents or teams from the Agents tab (\"every Monday at 9 "
+                "have the research team summarise AI news\"); leave it empty for Jarvis. "
+                "Results go to Telegram, a "
                 "notification, or are spoken by the app.",
     parameters={"type": "object", "properties": {
         "name": {"type": "string", "description": "short name, e.g. Morning briefing"},
         "trigger": {"type": "string", "enum": ["daily", "weekdays", "weekends", "days",
-                                               "every", "once", "email", "calendar"]},
+                                               "every", "once", "email", "calendar",
+                                               "folder"]},
         "at": {"type": "string", "description": "time like 08:00 or 6pm (daily/weekdays/"
                                                 "weekends/days); date-time like "
                                                 "2026-10-12 15:00 for once"},
@@ -94,26 +119,39 @@ def build_trigger(trigger: str = "", at: str = "", days: list | None = None,
                                                        "relation (my landlord) or address"},
         "email_subject": {"type": "string", "description": "for trigger=email: subject words"},
         "minutes_before": {"type": "integer", "description": "for trigger=calendar"},
+        "folder": {"type": "string", "description": "for trigger=folder: downloads, "
+                                                   "desktop, documents or a path"},
+        "agent": {"type": "string", "description": "name of the agent or team that does "
+                                                  "the action (optional; empty = Jarvis)"},
         "action": {"type": "string", "description": "what to do each time (optional)"},
         "deliver": {"type": "string", "enum": ["auto", "telegram", "notification", "speak"],
                     "description": "where the result goes (auto: phone if connected, "
                                    "else the Mac)"},
     }},
     risk="confirm",
-    agent_tags=["automation", "calendar", "email", "messaging", "_conversation"],
+    # research and files too: "every Monday have the research team …", "when a file lands …"
+    agent_tags=["automation", "calendar", "email", "messaging", "_conversation", "research",
+                "files"],
 )
 def create_routine(name: str = "", trigger: str = "", at: str = "", days: list | None = None,
                    every_minutes: int = 0, email_from: str = "", email_subject: str = "",
-                   minutes_before: int = 0, action: str = "", deliver: str = "auto") -> str:
+                   minutes_before: int = 0, action: str = "", deliver: str = "auto",
+                   folder: str = "", agent: str = "") -> str:
     name = name.strip() or (action.strip()[:40] or "Routine").capitalize()
     spec, error = build_trigger(trigger, at, days, every_minutes, email_from, email_subject,
-                                minutes_before)
+                                minutes_before, folder)
     if spec is None:
         return error
-    r = routines.add(name, spec, action, deliver)
+    target, error = resolve_target(agent)
+    if error:
+        return error
+    if target and not action.strip():
+        return "What should the agent or team do each time?"
+    r = routines.add(name, spec, action, deliver, target)
     from ... import activity
     activity.offer_undo(kind="delete_routine", id=r["id"])
-    what = f" → {action}" if action else ""
+    who = routines.target_name(r)
+    what = (f" → {who}: {action}" if who else f" → {action}") if action else ""
     return f"Routine “{r['name']}” set: {r['summary']}{what} (delivered: {deliver})."
 
 
@@ -128,7 +166,8 @@ def list_routines() -> str:
     if not rs:
         return "No routines set up yet."
     return "\n".join(f"- {r['name']}: {r['summary']}"
-                     + (f" → {r['action']}" if r["action"] else "")
+                     + (f" → {(routines.target_name(r) + ': ') if r['target'] else ''}"
+                        f"{r['action']}" if r["action"] else "")
                      + ("" if r["enabled"] else " (paused)") for r in rs)
 
 

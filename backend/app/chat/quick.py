@@ -150,11 +150,16 @@ _BY_NAME = re.compile(
     r"(?:ask|tell|get|have)\s+(?:the |my |our )?(?P<name>[\w&' -]{2,40}?)\s+to\s+(?P<task>.{3,})", re.S)
 
 
+_SCHEDULED = re.compile(
+    r"\b(?:every|each (?:day|morning|evening|night|week|month)|daily|weekly|on weekdays|"
+    r"on (?:mon|tues|wednes|thurs|fri|satur|sun)days|whenever)\b")
+
+
 def _team(t: str, low: str) -> QuickAction | None:
     """'Ask the IT team to set up a new starter', 'tell my writer agent to …',
     'use the startup team to build …' — straight to that agent or team (one the
     user has, by name), with everything after it as the task."""
-    if len(low) > 1500:
+    if len(low) > 1500 or _SCHEDULED.search(low):   # "… every Monday" is a routine to set up
         return None
     from ..teams import store
     if m := _TEAM.fullmatch(low):

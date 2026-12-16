@@ -21,6 +21,7 @@ def test_create_parses_times_and_days():
     assert "every 5 minutes" in routine_tools.create_routine("x", "every", every_minutes=1)
     out = routine_tools.create_routine("Gym", "days", at="18:30", days=["Monday", "thu"])
     assert "Mon, Thu at 18:30" in out
+    assert "Fri at 17:00" in routine_tools.create_routine("Disk", "weekdays", at="5pm", days=["fri"])
 
 
 def test_time_trigger_fires_once_per_day_and_not_when_missed_long_ago():
@@ -96,3 +97,56 @@ def test_routines_page_api_creates_and_edits():
                                                           "minutes_before": "15"}).json()
     assert edited["summary"] == "15 minutes before each calendar event"
     assert client.put(f"/api/routines/{r['id']}", json={"enabled": False}).json()["enabled"] is False
+
+
+def test_folder_trigger_ignores_what_was_there_then_reports_new_files(tmp_path):
+    (tmp_path / "old.pdf").write_text("x")
+    out = routine_tools.create_routine("Sort downloads", folder=str(tmp_path), action="sort it")
+    assert f"when a new file appears in {tmp_path}" in out
+    r = routines.get("sort downloads")
+    assert routines._check_folder(r) == []                       # first look
+    (tmp_path / "new.pdf").write_text("x")
+    (tmp_path / "half.pdf.crdownload").write_text("x")           # still downloading
+    (tmp_path / ".DS_Store").write_text("x")
+    assert routines._check_folder(routines.get(r["id"])) == [f"📁 New file: {tmp_path / 'new.pdf'}"]
+    assert routines._check_folder(routines.get(r["id"])) == []   # reported once
+    assert "can't find a folder" in routine_tools.create_routine("x", folder="/no/such/dir")
+
+
+def test_a_routine_hands_its_task_to_an_agent_and_delivers_the_answer(monkeypatch):
+    from app.llm import ollama_client
+    from app.teams import engine, store
+    from tests.test_teams import TeamLLM
+    llm = TeamLLM()
+    monkeypatch.setattr(ollama_client, "chat_stream", llm.chat_stream)
+    sent = []
+
+    async def deliver(r, text):
+        sent.append(text)
+        return "notification"
+    monkeypatch.setattr(routines, "deliver", deliver)
+    writer = store.create(template="agent")
+    out = routine_tools.create_routine("Weekly post", "weekdays", at="9am",
+                                       action="write a post", agent=writer["name"])
+    assert f"→ {writer['name']}: write a post" in out
+    assert "no agent or team called nobody" in routine_tools.create_routine(
+        "x", "daily", at="9am", action="y", agent="nobody at all")
+    assert "What should the agent" in routine_tools.create_routine(
+        "x", "daily", at="9am", agent=writer["name"])
+    r = routines.get("weekly post")
+    try:
+        asyncio.run(routines.fire(r))
+    finally:
+        engine.RUNS.clear()
+        engine._active = None
+    assert sent and "delivered its part" in sent[0]
+    assert llm.calls and "write a post" in llm.calls[0]["messages"][-1]["content"]
+    assert f"{writer['name']}: write a post" in routine_tools.list_routines()
+
+
+def test_a_scheduled_team_request_is_not_run_straight_away():
+    from app.chat import quick
+    from app.teams import store
+    store.create(template="it")
+    assert quick.match("ask the IT team to check the disk space") is not None
+    assert quick.match("ask the IT team to check the disk space every Monday at 9") is None

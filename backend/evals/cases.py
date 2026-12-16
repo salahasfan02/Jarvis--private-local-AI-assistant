@@ -169,6 +169,12 @@ CASES = [
     {"say": "remind me 10 minutes before my meetings", "tools": ["create_routine"],
      "args": {"create_routine": {"trigger": "calendar", "minutes_before": "10"}}},
     {"say": "what routines do I have set up", "tools": ["list_routines"]},
+    {"say": "every monday at 9 have the research team sum up the week's AI news",
+     "tools": ["create_routine"], "args": {"create_routine": {"agent": "research"}}},
+    {"say": "ask the IT team to check the disk space every friday at 5pm",
+     "tools": ["create_routine"], "args": {"create_routine": {"agent": "IT"}}},
+    {"say": "when a file lands in my downloads folder tell me what it is",
+     "tools": ["create_routine"], "args": {"create_routine": {"folder": "download"}}},
 
     # --- "this" / "that": what the user is looking at ------------------------------------------
     {"say": f"email this to {ME}", "tools": ["send_email"],
