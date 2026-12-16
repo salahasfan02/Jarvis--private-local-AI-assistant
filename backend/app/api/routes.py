@@ -745,7 +745,7 @@ async def routines_run(rid: str):
     r = routines.get(rid)
     if r is None:
         return {"error": "no such routine"}
-    return {"result": await routines.fire(r)}
+    return {"result": await routines._fire(r)}
 
 
 @router.post("/chat/prefetch")

@@ -108,7 +108,8 @@ def test_folder_trigger_ignores_what_was_there_then_reports_new_files(tmp_path):
     (tmp_path / "new.pdf").write_text("x")
     (tmp_path / "half.pdf.crdownload").write_text("x")           # still downloading
     (tmp_path / ".DS_Store").write_text("x")
-    assert routines._check_folder(routines.get(r["id"])) == [f"📁 New file: {tmp_path / 'new.pdf'}"]
+    events = routines._check_folder(routines.get(r["id"]))
+    assert len(events) == 1 and f"“{tmp_path / 'new.pdf'}”" in events[0] and "not an instruction" in events[0]
     assert routines._check_folder(routines.get(r["id"])) == []   # reported once
     assert "can't find a folder" in routine_tools.create_routine("x", folder="/no/such/dir")
 
@@ -150,3 +151,58 @@ def test_a_scheduled_team_request_is_not_run_straight_away():
     store.create(template="it")
     assert quick.match("ask the IT team to check the disk space") is not None
     assert quick.match("ask the IT team to check the disk space every Monday at 9") is None
+
+
+def test_a_big_folder_is_not_reported_again_and_again(tmp_path):
+    for i in range(1200):
+        (tmp_path / f"f{i:04}.txt").write_text("")
+    r = routines.add("big", {"type": "folder", "path": str(tmp_path)})
+    assert routines._check_folder(r) == []
+    assert routines._check_folder(routines.get(r["id"])) == []
+
+
+def test_many_new_files_are_one_run(monkeypatch):
+    seen, sent = [], []
+
+    async def act(r, event=""):
+        seen.append(event)
+        return "done"
+
+    async def deliver(r, text):
+        sent.append(text)
+        return "notification"
+    monkeypatch.setattr(routines, "_run_action", act)
+    monkeypatch.setattr(routines, "deliver", deliver)
+    r = routines.add("photos", {"type": "folder", "path": "/x"}, action="sort them")
+    asyncio.run(routines.fire(r, ["a", "b", "c"]))
+    assert seen == ["a\nb\nc"] and sent == ["done"]
+
+
+def test_the_page_switching_to_every_day_is_every_day():
+    from fastapi.testclient import TestClient
+    from app.main import app
+    client = TestClient(app, base_url="http://127.0.0.1:8765")
+    form = {"trigger": "weekdays", "at": "08:00", "days": ["mon", "tue", "wed", "thu", "fri"],
+            "action": "x"}
+    r = client.post("/api/routines", json=form).json()
+    edited = client.put(f"/api/routines/{r['id']}", json={**form, "trigger": "daily"}).json()
+    assert edited["summary"] == "every day at 08:00"
+
+
+def test_run_now_on_a_team_routine_starts_it_and_returns(monkeypatch):
+    gate = asyncio.Event()
+
+    async def slow(r, events=None):
+        await gate.wait()
+        return "x"
+    monkeypatch.setattr(routines, "fire", slow)
+    r = routines.add("team", {"type": "interval", "minutes": 60}, action="y", target="t1")
+
+    async def main():
+        first = await routine_tools.change_routine("team", "run_now")
+        second = await routine_tools.change_routine("team", "run_now")
+        gate.set()
+        await asyncio.gather(*routines._running)
+        return first, second
+    first, second = asyncio.run(main())
+    assert first.startswith("Started") and "already running" in second

@@ -40,8 +40,6 @@ def build_trigger(trigger: str = "", at: str = "", days: list | None = None,
         if not trigger:
             return None, ("When should it run? (a time, every N minutes, an email, before "
                           "meetings, or a new file in a folder)")
-    if trigger in ("daily", "weekdays", "weekends") and days:
-        trigger = "days"   # "every friday" sent as weekdays + days=[fri]: the days win
     if trigger in ("daily", "weekdays", "weekends", "days"):
         time = _hhmm(at)
         if not time:
@@ -138,6 +136,8 @@ def create_routine(name: str = "", trigger: str = "", at: str = "", days: list |
                    minutes_before: int = 0, action: str = "", deliver: str = "auto",
                    folder: str = "", agent: str = "") -> str:
     name = name.strip() or (action.strip()[:40] or "Routine").capitalize()
+    if trigger in ("daily", "weekdays", "weekends") and days:
+        trigger = "days"   # the model's "every friday" as weekdays + days=[fri]: the days win
     spec, error = build_trigger(trigger, at, days, every_minutes, email_from, email_subject,
                                 minutes_before, folder)
     if spec is None:
@@ -192,5 +192,5 @@ async def change_routine(name: str, change: str) -> str:
         routines.update(r["id"], enabled=change == "resume")
         return f"{'Resumed' if change == 'resume' else 'Paused'} “{r['name']}”."
     if change == "run_now":
-        return await routines.fire(r)
+        return await routines._fire(r)   # a team works for minutes: runs alongside
     return f"Unknown change '{change}'."
